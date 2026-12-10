@@ -1,0 +1,16 @@
+name: phone_webcam
+description: Use your Android phone as a high quality PC webcam.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  camera: ^0.11.0
+  wakelock_plus: ^1.2.0
+
+flutter:
+  uses-material-design: true
