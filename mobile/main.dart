@@ -68,6 +68,9 @@ class _WebcamPageState extends State<WebcamPage> with WidgetsBindingObserver {
   int _framesOut = 0;
   int _fpsShown = 0;
   int _tick = 0;
+  int _inCount = 0, _fpsIn = 0, _slowSkips = 0, _slowShown = 0;
+  double _convMs = 0;
+  String _path = '-';
   bool _suspended = false;
 
   @override
@@ -194,6 +197,10 @@ class _WebcamPageState extends State<WebcamPage> with WidgetsBindingObserver {
         setState(() {
           _fpsShown = _framesOut;
           _framesOut = 0;
+          _fpsIn = _inCount;
+          _inCount = 0;
+          _slowShown = _slowSkips;
+          _slowSkips = 0;
         });
       }
     });
@@ -252,11 +259,14 @@ class _WebcamPageState extends State<WebcamPage> with WidgetsBindingObserver {
   }
 
   void _onFrame(CameraImage img) {
+    _inCount++;
     if (_clients.isEmpty || _converting) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (now - _lastSent < 1000 ~/ _fps - 2) return;
+    final minGap = (1000 / _fps * 0.7).round();
+    if (now - _lastSent < minGap) return;
     _lastSent = now;
     if (img.format.group == ImageFormatGroup.jpeg) {
+      _path = 'JPEG direct';
       _broadcast(img.planes[0].bytes);
     } else if (img.format.group == ImageFormatGroup.yuv420 &&
         img.planes.length == 3) {
@@ -266,6 +276,7 @@ class _WebcamPageState extends State<WebcamPage> with WidgetsBindingObserver {
 
   Future<void> _convertAndSend(CameraImage img) async {
     _converting = true;
+    final sw = Stopwatch()..start();
     try {
       final jpg = await _jpegCh.invokeMethod<Uint8List>('yuvToJpeg', {
         'width': img.width,
@@ -276,8 +287,10 @@ class _WebcamPageState extends State<WebcamPage> with WidgetsBindingObserver {
         'yRow': img.planes[0].bytesPerRow,
         'uvRow': img.planes[1].bytesPerRow,
         'uvPix': img.planes[1].bytesPerPixel ?? 1,
-        'quality': 90,
+        'quality': 85,
       });
+      _path = 'YUV convert';
+      _convMs = _convMs * 0.8 + sw.elapsedMilliseconds * 0.2;
       if (jpg != null) _broadcast(jpg);
     } catch (_) {
     } finally {
@@ -289,7 +302,10 @@ class _WebcamPageState extends State<WebcamPage> with WidgetsBindingObserver {
     final head = utf8.encode('--frame\r\nContent-Type: image/jpeg\r\n'
         'Content-Length: ${frame.length}\r\n\r\n');
     for (final c in List.of(_clients)) {
-      if (_slowClients.contains(c)) continue; // drop frame for slow link
+      if (_slowClients.contains(c)) {
+        _slowSkips++;
+        continue; // drop frame for slow link
+      }
       try {
         c.add(head);
         c.add(frame);
@@ -411,6 +427,14 @@ class _WebcamPageState extends State<WebcamPage> with WidgetsBindingObserver {
                         fontWeight: FontWeight.bold,
                         color: _streaming ? Colors.greenAccent : null),
                   ),
+                  if (_streaming)
+                    Text(
+                      'camera in: $_fpsIn fps | sent: $_fpsShown fps | $_path'
+                      '${_path.startsWith('YUV') ? ' ${_convMs.toStringAsFixed(0)} ms' : ''}'
+                      ' | slow-link drops: $_slowShown',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   const SizedBox(height: 6),
                   if (_ips.isEmpty)
                     const Text('Wi-Fi: not connected. Use a USB cable or turn on Wi-Fi / hotspot.',
