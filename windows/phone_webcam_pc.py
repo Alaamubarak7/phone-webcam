@@ -190,12 +190,13 @@ class Streamer(threading.Thread):
     def session(self, url):
         self.say("Connecting to the phone...")
         resp = urllib.request.urlopen(url, timeout=6)
-        latest = {"f": None, "err": None}
+        latest = {"f": None, "err": None, "n": 0}
 
         def reader():
             try:
                 for img in read_frames(resp, self.stop):
                     latest["f"] = img
+                    latest["n"] += 1
             except Exception as e:
                 latest["err"] = str(e)
             latest["err"] = latest["err"] or "stream ended"
@@ -225,7 +226,7 @@ class Streamer(threading.Thread):
                     "close it, then press Start again.") from e
             with cam:
                 count, t_fps = 0, time.time()
-                shown = 0
+                n0 = latest["n"]
                 while not self.stop.is_set() and not latest["err"]:
                     out = transform(latest["f"], self.app.cfg)
                     if out.shape[:2] != (h, w):
@@ -235,9 +236,11 @@ class Streamer(threading.Thread):
                     if self.app.cfg.get("preview") and count % 3 == 0:
                         self.push_preview(out)
                     if time.time() - t_fps >= 1:
-                        shown = count
+                        got = latest["n"] - n0
+                        n0 = latest["n"]
                         count, t_fps = 0, time.time()
-                        self.say(f"LIVE  {w}x{h}  {shown} fps\n"
+                        self.say(f"LIVE  {w}x{h}\nReal frames from phone: {got} fps "
+                                 "(the virtual camera repeats frames to stay at 30)\n"
                                  "In Zoom / Teams / Meet choose 'OBS Virtual Camera'.")
                     cam.sleep_until_next_frame()
         finally:
